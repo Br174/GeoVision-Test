@@ -70,7 +70,20 @@ jobs:
               request=urllib.request.Request(os.environ['MOTORLAB_BASE']+'/control/v1/project-feedback-oidc',data=body,method='POST',headers={'Authorization':'Bearer '+token,'Content-Type':'application/json','Accept':'application/json'})
               try:
                   with urllib.request.urlopen(request,timeout=15) as response: result=json.load(response)
-              except urllib.error.HTTPError as error: raise SystemExit('MotorLab project feedback HTTP '+str(error.code))
+              except urllib.error.HTTPError as error:
+                  # Minimal diagnostic only: never print headers containing credentials, body, or token.
+                  raw=error.read(2048).decode('utf-8','replace')
+                  def safe(value): return re.sub(r'[^A-Za-z0-9 _./;:=()-]','?',str(value))[:120]
+                  classification='unknown'
+                  try:
+                      parsed=json.loads(raw)
+                      code=parsed.get('error') if isinstance(parsed,dict) else None
+                      if isinstance(code,str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,80}',code): classification='json_error:'+code
+                  except (ValueError,TypeError):
+                      title=re.search(r'<title[^>]*>\s*([^<]{1,100})</title>',raw,re.I)
+                      classification='html_title:'+safe(title.group(1)) if title else 'non_json'
+                  print('MOTORLAB_FEEDBACK_DENIED status='+str(error.code)+' content_type='+safe(error.headers.get('Content-Type',''))+' server='+safe(error.headers.get('Server',''))+' cf_ray='+safe(error.headers.get('CF-Ray',''))+' classification='+safe(classification))
+                  raise SystemExit('MotorLab project feedback HTTP '+str(error.code))
               expected=('motorlab-feedback-geovision-test-'+data['source_sha'] if data['event_type']=='GITHUB_PUSH_OBSERVED' else 'motorlab-feedback-geovision-test-run-'+str(data['run_id'])+'-'+str(data['run_attempt']))
               require(result['event_id']==expected and result['source_sha']==data['source_sha'],'unexpected receipt')
               print('MOTORLAB_FEEDBACK_ACCEPTED event_id='+expected+' idempotent='+str(result['idempotent']))
